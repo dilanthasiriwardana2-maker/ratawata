@@ -3,3 +3,8 @@ main = "preview-worker.mjs"
 compatibility_date = "2026-12-02"
 workers_dev = true
 preview_urls = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ratawata-newsroom-db"
+database_id = "023a4163-c0c8-4fd8-accd-4f7d1402db2a"
