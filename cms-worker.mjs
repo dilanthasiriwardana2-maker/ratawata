@@ -211,7 +211,7 @@ async function mediaResponse(env,id){
  return new Response(bytes,{headers:{"Content-Type":row.mime_type,"Cache-Control":"public, max-age=31536000, immutable","X-Content-Type-Options":"nosniff","Access-Control-Allow-Origin":"*"}});
 }
 async function publicArticle(env,slug){
- const a=await env.DB.prepare(articleSelect()+" JOIN verified_articles v ON v.article_id=a.id WHERE a.slug=? AND a.cms_status='published'").bind(slug).first();
+ const a=await env.DB.prepare(articleSelect()+" JOIN verified_articles v ON v.article_id=a.id WHERE (a.slug=? OR a.id=?) AND a.cms_status='published'").bind(slug,slug).first();
  if(!a)return json({ok:false,error:"පුවත හමු නොවීය."},404);
  await env.DB.prepare("UPDATE articles SET view_count=view_count+1 WHERE id=?").bind(a.id).run();
  return json({ok:true,item:{...a,breaking:Boolean(a.is_breaking),tags:parseTags(a.tags)}});
