@@ -52,18 +52,30 @@ async function recordFailedLogin(env,ipHash){
  await env.DB.prepare("INSERT INTO cms_login_attempts(ip_hash,attempts,window_start,locked_until) VALUES(?,?,?,?) ON CONFLICT(ip_hash) DO UPDATE SET attempts=excluded.attempts,window_start=excluded.window_start,locked_until=excluded.locked_until").bind(ipHash,attempts,start,lock).run();
 }
 async function setupAdmin(request,env){
- const body=await request.json(),provided=String(body.setup_key||""),password=String(body.password||"");
+ const body=await request.json(),provided=String(body.setup_key||""),password=String(body.password||""),editors=Array.isArray(body.editors)?body.editors.slice(0,3):[];
  if(!env.CMS_SETUP_KEY)return json({ok:false,error:"Cloudflare Worker එකේ CMS_SETUP_KEY Secret එක සකස් කර නැහැ."},503);
  if(password.length<14||password.length>128)return json({ok:false,error:"Admin මුරපදය අවම වශයෙන් අක්ෂර 14ක් විය යුතුයි."},400);
+ if(editors.length!==3)return json({ok:false,error:"Editor ගිණුම් තුනේම Username සහ මුරපද ඇතුළත් කරන්න."},400);
  const expected=await digest(env.CMS_SETUP_KEY),actual=await digest(provided);
  if(expected.length!==actual.length)return json({ok:false,error:"Setup Key එක වැරදියි."},403);
  let diff=0;for(let i=0;i<expected.length;i++)diff|=expected.charCodeAt(i)^actual.charCodeAt(i);
  if(diff!==0)return json({ok:false,error:"Setup Key එක වැරදියි."},403);
  const existing=await env.DB.prepare("SELECT id FROM cms_users WHERE role='admin' LIMIT 1").first();
  if(existing)return json({ok:false,error:"Admin ගිණුම දැනටමත් සකස් කර ඇත."},409);
- const id=hex(random(16)),salt=b64(random(16)),hash=await passwordHash(password,salt),t=now();
- await env.DB.prepare("INSERT INTO cms_users(id,username,display_name,role,password_salt,password_hash,password_iterations,must_change_password,is_active,created_at,updated_at) VALUES(?,'admin','RataWata Administrator','admin',?,?,150000,0,1,?,?)").bind(id,salt,hash,t,t).run();
- return json({ok:true,message:"Admin ගිණුම සාර්ථකව සකස් කළා. දැන් admin ලෙස පිවිසෙන්න."});
+ const prepared=[],seen=new Set(["admin"]);
+ for(const editor of editors){
+  const username=clean(editor.username,48).toLowerCase(),display=clean(editor.display_name||username,100),pass=String(editor.password||"");
+  if(!/^[a-z0-9._-]{3,48}$/.test(username)||seen.has(username)||pass.length<12||pass.length>128)return json({ok:false,error:"Editor Username එක වෙනස් විය යුතු අතර සෑම මුරපදයක්ම අවම අක්ෂර 12ක් විය යුතුයි."},400);
+  seen.add(username);prepared.push({username,display,password:pass});
+ }
+ for(const username of seen){const row=await env.DB.prepare("SELECT id FROM cms_users WHERE username=? COLLATE NOCASE").bind(username).first();if(row)return json({ok:false,error:"මෙම Username එක දැනටමත් භාවිතා වෙනවා: "+username},409)}
+ const t=now(),adminId=hex(random(16)),adminSalt=b64(random(16)),adminHash=await passwordHash(password,adminSalt);
+ await env.DB.prepare("INSERT INTO cms_users(id,username,display_name,role,password_salt,password_hash,password_iterations,must_change_password,is_active,created_at,updated_at) VALUES(?,'admin','RataWata Administrator','admin',?,?,150000,0,1,?,?)").bind(adminId,adminSalt,adminHash,t,t).run();
+ for(const editor of prepared){
+  const id=hex(random(16)),salt=b64(random(16)),hash=await passwordHash(editor.password,salt);
+  await env.DB.prepare("INSERT INTO cms_users(id,username,display_name,role,password_salt,password_hash,password_iterations,must_change_password,is_active,created_at,updated_at) VALUES(?,?,?,'editor',?,?,150000,1,1,?,?)").bind(id,editor.username,editor.display,salt,hash,t,t).run();
+ }
+ return json({ok:true,message:"Admin සහ Editor ගිණුම් හතරම සකස් කළා.",users:["admin",...prepared.map(x=>x.username)]});
 }
 async function setupStatus(env){
  const row=await env.DB.prepare("SELECT COUNT(*) AS n FROM cms_users WHERE role='admin'").first();
