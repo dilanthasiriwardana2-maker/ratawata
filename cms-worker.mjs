@@ -214,7 +214,13 @@ async function publicArticle(env,slug){
  const a=await env.DB.prepare(articleSelect()+" JOIN verified_articles v ON v.article_id=a.id WHERE (a.slug=? OR a.id=?) AND a.cms_status='published'").bind(slug,slug).first();
  if(!a)return json({ok:false,error:"පුවත හමු නොවීය."},404);
  await env.DB.prepare("UPDATE articles SET view_count=view_count+1 WHERE id=?").bind(a.id).run();
- return json({ok:true,item:{...a,breaking:Boolean(a.is_breaking),tags:parseTags(a.tags)}});
+ return json({ok:true,item:{...a,image:a.image_url||"",category_si:({local:"දේශීය",world:"ලෝක",politics:"දේශපාලන",business:"ව්‍යාපාර",sports:"ක්‍රීඩා",gossip:"ගොසිප්",weather:"කාලගුණය",technology:"තාක්ෂණය",education:"අධ්‍යාපනය",entertainment:"විනෝදාස්වාද"})[a.category]||"පුවත්",breaking:Boolean(a.is_breaking),tags:parseTags(a.tags)}});
+}
+async function publicSitemap(env){
+ const rows=(await env.DB.prepare("SELECT a.id,a.slug,a.published_at FROM articles a JOIN verified_articles v ON v.article_id=a.id WHERE a.cms_status='published' ORDER BY a.published_at DESC LIMIT 5000").all()).results||[];
+ const urls=['<url><loc>https://ratawata.online/</loc></url>',...rows.map(a=>{const key=a.slug||a.id;return '<url><loc>https://ratawata.online/?article='+encodeURIComponent(key)+'</loc><lastmod>'+new Date(a.published_at).toISOString()+'</lastmod></url>'})];
+ const xml='<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+urls.join("")+'</urlset>';
+ return new Response(xml,{headers:{"Content-Type":"application/xml; charset=utf-8","Cache-Control":"public, max-age=1800","X-Content-Type-Options":"nosniff"}});
 }
 export default {
  async fetch(request,env){
@@ -226,6 +232,7 @@ export default {
    if(path==="/api/auth/setup"&&request.method==="POST")return await setupAdmin(request,env);
    if(path==="/api/auth/login"&&request.method==="POST")return await login(request,env);
    if(path.startsWith("/api/media/")&&request.method==="GET")return await mediaResponse(env,path.split("/").pop());
+   if(path==="/api/public/sitemap.xml"&&request.method==="GET")return await publicSitemap(env);
    if(path==="/api/public/ads"&&request.method==="GET")return await getAds(env);
    if(path==="/api/public/article"&&request.method==="GET")return await publicArticle(env,clean(url.searchParams.get("slug"),120));
    const user=await authenticate(request,env);
