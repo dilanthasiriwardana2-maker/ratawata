@@ -51,6 +51,24 @@ async function recordFailedLogin(env,ipHash){
  const lock=attempts>=6?t+900:0;
  await env.DB.prepare("INSERT INTO cms_login_attempts(ip_hash,attempts,window_start,locked_until) VALUES(?,?,?,?) ON CONFLICT(ip_hash) DO UPDATE SET attempts=excluded.attempts,window_start=excluded.window_start,locked_until=excluded.locked_until").bind(ipHash,attempts,start,lock).run();
 }
+async function setupAdmin(request,env){
+ const body=await request.json(),provided=String(body.setup_key||""),password=String(body.password||"");
+ if(!env.CMS_SETUP_KEY)return json({ok:false,error:"Cloudflare Worker එකේ CMS_SETUP_KEY Secret එක සකස් කර නැහැ."},503);
+ if(password.length<14||password.length>128)return json({ok:false,error:"Admin මුරපදය අවම වශයෙන් අක්ෂර 14ක් විය යුතුයි."},400);
+ const expected=await digest(env.CMS_SETUP_KEY),actual=await digest(provided);
+ if(expected.length!==actual.length)return json({ok:false,error:"Setup Key එක වැරදියි."},403);
+ let diff=0;for(let i=0;i<expected.length;i++)diff|=expected.charCodeAt(i)^actual.charCodeAt(i);
+ if(diff!==0)return json({ok:false,error:"Setup Key එක වැරදියි."},403);
+ const existing=await env.DB.prepare("SELECT id FROM cms_users WHERE role='admin' LIMIT 1").first();
+ if(existing)return json({ok:false,error:"Admin ගිණුම දැනටමත් සකස් කර ඇත."},409);
+ const id=hex(random(16)),salt=b64(random(16)),hash=await passwordHash(password,salt),t=now();
+ await env.DB.prepare("INSERT INTO cms_users(id,username,display_name,role,password_salt,password_hash,password_iterations,must_change_password,is_active,created_at,updated_at) VALUES(?,'admin','RataWata Administrator','admin',?,?,150000,0,1,?,?)").bind(id,salt,hash,t,t).run();
+ return json({ok:true,message:"Admin ගිණුම සාර්ථකව සකස් කළා. දැන් admin ලෙස පිවිසෙන්න."});
+}
+async function setupStatus(env){
+ const row=await env.DB.prepare("SELECT COUNT(*) AS n FROM cms_users WHERE role='admin'").first();
+ return json({ok:true,setup_required:Number(row?.n||0)===0,setup_key_configured:Boolean(env.CMS_SETUP_KEY)});
+}
 async function login(request,env){
  const body=await request.json(),username=clean(body.username,80).toLowerCase(),password=String(body.password||"");
  if(!username||password.length<1||password.length>256)return json({ok:false,error:"පරිශීලක නාමය සහ මුරපදය ඇතුළත් කරන්න."},400);
@@ -204,6 +222,8 @@ export default {
   if(request.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
   try{
    if(path==="/api/health")return json({ok:true,service:"RataWata CMS API",release:"cms-1",database:"connected"});
+   if(path==="/api/auth/status"&&request.method==="GET")return await setupStatus(env);
+   if(path==="/api/auth/setup"&&request.method==="POST")return await setupAdmin(request,env);
    if(path==="/api/auth/login"&&request.method==="POST")return await login(request,env);
    if(path.startsWith("/api/media/")&&request.method==="GET")return await mediaResponse(env,path.split("/").pop());
    if(path==="/api/public/ads"&&request.method==="GET")return await getAds(env);
